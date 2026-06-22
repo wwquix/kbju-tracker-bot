@@ -2,7 +2,7 @@
 
 Personal tracker foundation for daily KBJU, body weight, notes, workout sessions, exercise sets, and future strength progression recommendations.
 
-Current stage: Stage 3 free-text daily log parsing. There is no frontend, Docker setup, AI integration, workout parsing, or strength progression commands yet.
+Current stage: Stage 4 workout parsing and storage. There is no frontend, Docker setup, AI integration, or advanced strength progression commands yet.
 
 ## Setup
 
@@ -34,9 +34,10 @@ The script initializes the database, creates one fake user, inserts one daily lo
 
 ```bash
 python scripts/test_parser.py
+python scripts/test_workout_parser.py
 ```
 
-The script prints parsed dictionaries for supported free-text daily log examples and one unclear input.
+The scripts assert supported free-text daily log and workout parsing examples.
 
 ## Backup Database
 
@@ -105,6 +106,7 @@ If `TELEGRAM_BOT_TOKEN` is missing, the bot exits with a clear startup error. Da
 /today
 /week
 /history
+/workouts
 ```
 
 `/whoami` shows your Telegram user ID so you can put it in `ALLOWED_TELEGRAM_USER_IDS`.
@@ -125,7 +127,21 @@ Normal Telegram text can also save or update today's daily log:
 
 Free-text parsing is deterministic and local. It does not use AI and does not require `OPENAI_API_KEY`.
 
-`/today`, `/history`, and `/week` read only the current Telegram user's logs. `/week` uses `backend/services/report_service.py`.
+Normal Telegram text can also save workouts:
+
+```text
+жим 80x8 80x8 80x7
+жим лежа 80 на 8 8 7
+присед 100x8x3
+треня: жим 80x8 80x8 80x7, присед 100x8x3
+2700 ккал б150 ж80 у330 вес 72.4 треня: жим 80x8 80x8 80x7
+```
+
+Workout parsing is deterministic and local. Pull-ups and other bodyweight-only parsed sets are stored with `weight=0` because `exercise_sets.weight` is required by the current schema.
+
+`/today`, `/history`, and `/week` read only the current Telegram user's logs. `/today` also shows today's workouts when present. `/week` uses `backend/services/report_service.py`.
+
+`/workouts` shows the last 5 workout sessions for the current Telegram user.
 
 `/backup` creates a timestamped SQLite backup in `data/backups/`. `/export` writes CSV files to `data/exports/`.
 
@@ -133,4 +149,4 @@ Errors are logged to `logs/app.log`. Secrets are not printed or logged by the ap
 
 ## Future Stages
 
-Stage 4 should add controlled workout logging. Workout words in daily text are currently left in notes or ignored safely; workout parsing is intentionally not implemented yet.
+Stage 5 should add basic strength progression suggestions on top of stored workout history. Advanced progression commands and AI parsing are intentionally not implemented yet.

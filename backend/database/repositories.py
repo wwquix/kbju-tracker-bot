@@ -126,13 +126,14 @@ def create_workout_session(user_id, date, notes=None, energy=None, raw_text=None
 def create_exercise_if_missing(
     user_id,
     name,
+    normalized_name=None,
     category=None,
     target_sets=3,
     min_reps=8,
     max_reps=12,
     weight_step=2.5,
 ):
-    normalized_name = name.strip().lower()
+    normalized_name = normalized_name or name.strip().lower()
     created_at = utc_now_text()
 
     with get_connection() as connection:
@@ -234,3 +235,57 @@ def get_recent_workouts(user_id, limit=5):
         ).fetchall()
         return [dict(row) for row in rows]
 
+
+def get_workout_rows_by_date(user_id, date):
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT
+                ws.id AS session_id,
+                ws.date,
+                ws.notes,
+                ws.raw_text,
+                e.name AS exercise_name,
+                e.normalized_name,
+                es.set_number,
+                es.weight,
+                es.reps
+            FROM workout_sessions ws
+            LEFT JOIN exercise_sets es ON es.session_id = ws.id
+            LEFT JOIN exercises e ON e.id = es.exercise_id
+            WHERE ws.user_id = ? AND ws.date = ?
+            ORDER BY ws.id DESC, es.id ASC
+            """,
+            (user_id, date),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def get_recent_workout_session_rows(user_id, limit=5):
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT
+                ws.id AS session_id,
+                ws.date,
+                ws.notes,
+                ws.raw_text,
+                e.name AS exercise_name,
+                e.normalized_name,
+                es.set_number,
+                es.weight,
+                es.reps
+            FROM (
+                SELECT *
+                FROM workout_sessions
+                WHERE user_id = ?
+                ORDER BY date DESC, id DESC
+                LIMIT ?
+            ) ws
+            LEFT JOIN exercise_sets es ON es.session_id = ws.id
+            LEFT JOIN exercises e ON e.id = es.exercise_id
+            ORDER BY ws.date DESC, ws.id DESC, es.id ASC
+            """,
+            (user_id, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]

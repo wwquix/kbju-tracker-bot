@@ -8,15 +8,21 @@ from telegram.ext import ContextTypes
 
 from backend.config import ALLOWED_TELEGRAM_USER_IDS, APP_TIMEZONE, DATABASE_PATH
 from backend.database.repositories import (
+    add_exercise_set,
     create_user,
+    create_exercise_if_missing,
+    create_workout_session,
     get_daily_log,
     get_last_daily_logs,
+    get_recent_workout_session_rows,
+    get_workout_rows_by_date,
     get_user_by_telegram_id,
     upsert_daily_log,
 )
 from backend.services.parser_service import parse_daily_text
 from backend.services.report_service import calculate_week_summary
 from backend.services.validation_service import validate_daily_log
+from backend.services.workout_parser_service import parse_workout_text
 from bot.keyboards import main_keyboard
 from bot.messages import (
     ACCESS_DENIED,
@@ -87,6 +93,54 @@ def _format_daily_log(log):
     return "".join(parts)
 
 
+def _format_set(row_or_set):
+    weight = row_or_set.get("weight")
+    reps = row_or_set.get("reps")
+    if weight is None or float(weight) == 0:
+        return f"{int(reps)} reps"
+    return f"{_format_number(float(weight))}×{int(reps)}"
+
+
+def _group_workout_rows(rows):
+    sessions = []
+    session_lookup = {}
+    for row in rows:
+        session_id = row["session_id"]
+        if session_id not in session_lookup:
+            session_lookup[session_id] = {
+                "session_id": session_id,
+                "date": row["date"],
+                "exercises": {},
+            }
+            sessions.append(session_lookup[session_id])
+        if not row.get("exercise_name"):
+            continue
+        exercises = session_lookup[session_id]["exercises"]
+        exercise_key = row["exercise_name"]
+        exercises.setdefault(exercise_key, []).append(row)
+    return sessions
+
+
+def _format_workout_exercises(exercises):
+    lines = []
+    for exercise in exercises:
+        sets_text = ", ".join(_format_set(item) for item in exercise["sets"])
+        lines.append(f"{exercise['name']}: {sets_text}")
+    return lines
+
+
+def _format_workout_rows(rows, include_dates=False):
+    sessions = _group_workout_rows(rows)
+    lines = []
+    for session in sessions:
+        if include_dates:
+            lines.append(f"{session['date']}:")
+        for exercise_name, sets in session["exercises"].items():
+            sets_text = ", ".join(_format_set(item) for item in sets)
+            lines.append(f"{exercise_name}: {sets_text}")
+    return lines
+
+
 def _parse_add_args(args):
     if len(args) != 5:
         raise ValueError("wrong_argument_count")
@@ -132,6 +186,30 @@ def _merge_with_existing_log(data, existing_log):
         if merged_data.get(key) is None:
             merged_data[key] = existing_log.get(key)
     return merged_data
+
+
+def _save_workout(user_id, date, workout_data):
+    session_id = create_workout_session(
+        user_id=user_id,
+        date=date,
+        notes=workout_data.get("notes"),
+        raw_text=workout_data.get("raw_text"),
+    )
+    for exercise in workout_data["exercises"]:
+        exercise_id = create_exercise_if_missing(
+            user_id=user_id,
+            name=exercise["name"],
+            normalized_name=exercise["normalized_name"],
+        )
+        for item in exercise["sets"]:
+            add_exercise_set(
+                session_id=session_id,
+                exercise_id=exercise_id,
+                set_number=item["set_number"],
+                weight=item["weight"],
+                reps=item["reps"],
+            )
+    return session_id
 
 
 def _get_or_create_user(update):
@@ -236,7 +314,10 @@ async def daily_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     parse_result = parse_daily_text(update.message.text)
     parsed_data = parse_result["data"]
-    if not _has_useful_daily_fields(parsed_data):
+    workout_data = parse_workout_text(update.message.text)
+    has_daily_log = _has_useful_daily_fields(parsed_data)
+    has_workout = workout_data["has_workout"]
+    if not has_daily_log and not has_workout:
         await update.message.reply_text(PARSE_FAILED_TEXT)
         return
     if "incomplete_kbju" in parse_result["errors"]:
@@ -244,28 +325,44 @@ async def daily_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     try:
-        logger.info("Free-text daily log from telegram_user_id=%s", _telegram_user_id(update))
         user = _get_or_create_user(update)
         today = _today_text()
-        existing_log = get_daily_log(user["id"], today)
-        parsed_data = _merge_with_existing_log(parsed_data, existing_log)
-        validation = validate_daily_log(parsed_data)
+        lines = []
 
-        upsert_daily_log(user["id"], today, parsed_data)
-        saved_log = get_daily_log(user["id"], today)
-        logger.info(
-            "Saved parsed daily log for telegram_user_id=%s date=%s fields=%s",
-            _telegram_user_id(update),
-            today,
-            ",".join(key for key, value in parsed_data.items() if value is not None and key != "raw_text"),
-        )
+        if has_daily_log:
+            logger.info("Free-text daily log from telegram_user_id=%s", _telegram_user_id(update))
+            existing_log = get_daily_log(user["id"], today)
+            parsed_data = _merge_with_existing_log(parsed_data, existing_log)
+            validation = validate_daily_log(parsed_data)
 
-        lines = ["Saved daily log:", _format_daily_log(saved_log)]
-        warnings = validation.get("warnings", [])
-        if warnings:
-            lines.append("")
-            lines.append("Warnings:")
-            lines.extend(f"- {warning}" for warning in warnings)
+            upsert_daily_log(user["id"], today, parsed_data)
+            saved_log = get_daily_log(user["id"], today)
+            logger.info(
+                "Saved parsed daily log for telegram_user_id=%s date=%s fields=%s",
+                _telegram_user_id(update),
+                today,
+                ",".join(key for key, value in parsed_data.items() if value is not None and key != "raw_text"),
+            )
+
+            lines.extend(["Saved daily log:", _format_daily_log(saved_log)])
+            warnings = validation.get("warnings", [])
+            if warnings:
+                lines.append("")
+                lines.append("Warnings:")
+                lines.extend(f"- {warning}" for warning in warnings)
+
+        if has_workout:
+            _save_workout(user["id"], today, workout_data)
+            logger.info(
+                "Saved workout for telegram_user_id=%s date=%s exercises=%s",
+                _telegram_user_id(update),
+                today,
+                ",".join(exercise["normalized_name"] for exercise in workout_data["exercises"]),
+            )
+            if lines:
+                lines.append("")
+            lines.append("Saved workout:")
+            lines.extend(_format_workout_exercises(workout_data["exercises"]))
 
         await update.message.reply_text("\n".join(lines))
     except Exception as error:
@@ -279,11 +376,21 @@ async def today(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         logger.info("Command /today from telegram_user_id=%s", _telegram_user_id(update))
         user = _get_or_create_user(update)
-        log = get_daily_log(user["id"], _today_text())
-        if not log:
+        today_text = _today_text()
+        log = get_daily_log(user["id"], today_text)
+        workout_rows = get_workout_rows_by_date(user["id"], today_text)
+        if not log and not workout_rows:
             await update.message.reply_text("No entry for today yet.")
             return
-        await update.message.reply_text("Today:\n" + _format_daily_log(log))
+        lines = ["Today:"]
+        if log:
+            lines.append(_format_daily_log(log))
+        if workout_rows:
+            if log:
+                lines.append("")
+            lines.append("Workout:")
+            lines.extend(_format_workout_rows(workout_rows))
+        await update.message.reply_text("\n".join(lines))
     except Exception as error:
         await _handle_error(update, error)
 
@@ -329,6 +436,24 @@ async def week(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"Average body weight: {_format_number(summary['average_body_weight'], ' kg')}",
             f"Body weight change: {_format_number(summary['body_weight_change'], ' kg')}",
         ]
+        await update.message.reply_text("\n".join(lines))
+    except Exception as error:
+        await _handle_error(update, error)
+
+
+async def workouts(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await _deny_if_needed(update):
+        return
+
+    try:
+        logger.info("Command /workouts from telegram_user_id=%s", _telegram_user_id(update))
+        user = _get_or_create_user(update)
+        rows = get_recent_workout_session_rows(user["id"], limit=5)
+        if not rows:
+            await update.message.reply_text("No workouts yet.")
+            return
+        lines = ["Last workouts:"]
+        lines.extend(_format_workout_rows(rows, include_dates=True))
         await update.message.reply_text("\n".join(lines))
     except Exception as error:
         await _handle_error(update, error)
