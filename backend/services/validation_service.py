@@ -6,6 +6,7 @@ def warn_suspicious_daily_log(data):
     fat = data.get("fat")
     carbs = data.get("carbs")
     body_weight = data.get("body_weight")
+    sleep_hours = data.get("sleep_hours")
 
     if calories is not None and (calories < 500 or calories > 8000):
         warnings.append("Calories look suspicious.")
@@ -17,6 +18,8 @@ def warn_suspicious_daily_log(data):
         warnings.append("Carbs look suspicious.")
     if body_weight is not None and (body_weight < 30 or body_weight > 250):
         warnings.append("Body weight looks suspicious.")
+    if sleep_hours is not None and (sleep_hours < 0 or sleep_hours > 24):
+        warnings.append("Sleep hours look suspicious.")
 
     return warnings
 
@@ -26,4 +29,3 @@ def validate_daily_log(data):
         "is_valid": True,
         "warnings": warn_suspicious_daily_log(data),
     }
-

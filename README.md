@@ -2,7 +2,7 @@
 
 Personal tracker foundation for daily KBJU, body weight, notes, workout sessions, exercise sets, and future strength progression recommendations.
 
-Current stage: Stage 2 MVP Telegram bot. There is no frontend, Docker setup, AI integration, free-text parsing, or advanced workout parsing yet.
+Current stage: Stage 3 free-text daily log parsing. There is no frontend, Docker setup, AI integration, workout parsing, or strength progression commands yet.
 
 ## Setup
 
@@ -29,6 +29,14 @@ python scripts/test_database.py
 ```
 
 The script initializes the database, creates one fake user, inserts one daily log, creates one workout session with one exercise and three sets, then reads the data back.
+
+## Test Parser
+
+```bash
+python scripts/test_parser.py
+```
+
+The script prints parsed dictionaries for supported free-text daily log examples and one unclear input.
 
 ## Backup Database
 
@@ -107,6 +115,16 @@ If `TELEGRAM_BOT_TOKEN` is missing, the bot exits with a clear startup error. Da
 
 `/add calories protein fat carbs body_weight` saves or updates today's daily log for the current Telegram user. The date uses `APP_TIMEZONE`. Body weight supports both dot and comma decimal formats, for example `72.4` and `72,4`.
 
+Normal Telegram text can also save or update today's daily log:
+
+```text
+2700 ккал б150 ж80 у330 вес 72.4
+кбжу 2600/140/70/310 вес 72,1
+вес 72.5 сон 7.5 настроение норм
+```
+
+Free-text parsing is deterministic and local. It does not use AI and does not require `OPENAI_API_KEY`.
+
 `/today`, `/history`, and `/week` read only the current Telegram user's logs. `/week` uses `backend/services/report_service.py`.
 
 `/backup` creates a timestamped SQLite backup in `data/backups/`. `/export` writes CSV files to `data/exports/`.
@@ -115,4 +133,4 @@ Errors are logged to `logs/app.log`. Secrets are not printed or logged by the ap
 
 ## Future Stages
 
-Stage 3 should add controlled workout logging and strength progression commands on top of the existing repository and progression service placeholders.
+Stage 4 should add controlled workout logging. Workout words in daily text are currently left in notes or ignored safely; workout parsing is intentionally not implemented yet.

@@ -1,6 +1,6 @@
 # Data Flow
 
-Future flow:
+Current daily log flow:
 
 ```text
 Telegram message
@@ -8,12 +8,12 @@ Telegram message
 -> parser
 -> validation
 -> SQLite database
--> reports/progression
+-> reports
 -> Telegram reply
--> future website dashboard
 ```
 
-The bot handler should receive messages and pass raw text to a parser. The parser should produce structured daily logs or workout records. The validation service should return warnings for suspicious values without crashing the flow.
+Strict `/add` commands are parsed by the Telegram handler. Normal non-command text is passed to `backend/services/parser_service.py`, which extracts daily-log fields only: calories, protein, fat, carbs, body weight, sleep hours, mood, notes, and raw text.
 
-Repository functions should save data in SQLite. Report and progression services should read structured data and return plain Python data that can be reused by Telegram replies or a future website dashboard.
+The validation service returns warnings for suspicious values without blocking the save. Repository functions save data in SQLite. Report services read structured daily logs and return plain Python data for Telegram replies.
 
+Workout parsing is not part of Stage 3. Workout words such as `жим`, `присед`, `тяга`, or `треня` are left in notes or ignored safely until Stage 4.

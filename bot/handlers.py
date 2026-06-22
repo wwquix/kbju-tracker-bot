@@ -14,6 +14,7 @@ from backend.database.repositories import (
     get_user_by_telegram_id,
     upsert_daily_log,
 )
+from backend.services.parser_service import parse_daily_text
 from backend.services.report_service import calculate_week_summary
 from backend.services.validation_service import validate_daily_log
 from bot.keyboards import main_keyboard
@@ -22,6 +23,8 @@ from bot.messages import (
     ADD_FORMAT_TEXT,
     DATABASE_NOT_READY_TEXT,
     HELP_TEXT,
+    INCOMPLETE_KBJU_TEXT,
+    PARSE_FAILED_TEXT,
     START_TEXT,
 )
 from scripts.backup_db import create_database_backup
@@ -67,14 +70,21 @@ def _format_number(value, suffix="", digits=1):
 
 
 def _format_daily_log(log):
-    return (
+    parts = [
         f"{log['date']}: "
         f"{_format_number(log.get('calories'))} kcal, "
         f"P {_format_number(log.get('protein'), 'g')}, "
         f"F {_format_number(log.get('fat'), 'g')}, "
         f"C {_format_number(log.get('carbs'), 'g')}, "
         f"W {_format_number(log.get('body_weight'), ' kg')}"
-    )
+    ]
+    if log.get("sleep_hours") is not None:
+        parts.append(f", sleep {_format_number(log.get('sleep_hours'), 'h')}")
+    if log.get("mood"):
+        parts.append(f", mood {log['mood']}")
+    if log.get("notes"):
+        parts.append(f"\nNotes: {log['notes']}")
+    return "".join(parts)
 
 
 def _parse_add_args(args):
@@ -90,6 +100,38 @@ def _parse_add_args(args):
         "carbs": float(normalized[3]),
         "body_weight": float(normalized[4]),
     }
+
+
+def _has_useful_daily_fields(data):
+    useful_keys = (
+        "calories",
+        "protein",
+        "fat",
+        "carbs",
+        "body_weight",
+        "sleep_hours",
+        "mood",
+    )
+    return any(data.get(key) is not None for key in useful_keys)
+
+
+def _merge_with_existing_log(data, existing_log):
+    if not existing_log:
+        return data
+
+    merged_data = dict(data)
+    for key in (
+        "calories",
+        "protein",
+        "fat",
+        "carbs",
+        "body_weight",
+        "sleep_hours",
+        "mood",
+    ):
+        if merged_data.get(key) is None:
+            merged_data[key] = existing_log.get(key)
+    return merged_data
 
 
 def _get_or_create_user(update):
@@ -177,6 +219,48 @@ async def add(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
         lines = ["Saved today's KBJU:", _format_daily_log(saved_log)]
+        warnings = validation.get("warnings", [])
+        if warnings:
+            lines.append("")
+            lines.append("Warnings:")
+            lines.extend(f"- {warning}" for warning in warnings)
+
+        await update.message.reply_text("\n".join(lines))
+    except Exception as error:
+        await _handle_error(update, error)
+
+
+async def daily_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await _deny_if_needed(update):
+        return
+
+    parse_result = parse_daily_text(update.message.text)
+    parsed_data = parse_result["data"]
+    if not _has_useful_daily_fields(parsed_data):
+        await update.message.reply_text(PARSE_FAILED_TEXT)
+        return
+    if "incomplete_kbju" in parse_result["errors"]:
+        await update.message.reply_text(INCOMPLETE_KBJU_TEXT)
+        return
+
+    try:
+        logger.info("Free-text daily log from telegram_user_id=%s", _telegram_user_id(update))
+        user = _get_or_create_user(update)
+        today = _today_text()
+        existing_log = get_daily_log(user["id"], today)
+        parsed_data = _merge_with_existing_log(parsed_data, existing_log)
+        validation = validate_daily_log(parsed_data)
+
+        upsert_daily_log(user["id"], today, parsed_data)
+        saved_log = get_daily_log(user["id"], today)
+        logger.info(
+            "Saved parsed daily log for telegram_user_id=%s date=%s fields=%s",
+            _telegram_user_id(update),
+            today,
+            ",".join(key for key, value in parsed_data.items() if value is not None and key != "raw_text"),
+        )
+
+        lines = ["Saved daily log:", _format_daily_log(saved_log)]
         warnings = validation.get("warnings", [])
         if warnings:
             lines.append("")

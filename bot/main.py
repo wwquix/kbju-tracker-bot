@@ -74,7 +74,7 @@ def build_application():
             "TELEGRAM_BOT_TOKEN is missing. Copy example.env to .env and set TELEGRAM_BOT_TOKEN."
         )
 
-    from telegram.ext import Application, CommandHandler
+    from telegram.ext import Application, CommandHandler, MessageHandler, filters
 
     from bot import handlers
 
@@ -88,6 +88,7 @@ def build_application():
     application.add_handler(CommandHandler("week", handlers.week))
     application.add_handler(CommandHandler("backup", handlers.backup))
     application.add_handler(CommandHandler("export", handlers.export))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handlers.daily_text))
     return application
 
 

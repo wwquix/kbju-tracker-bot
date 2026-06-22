@@ -3,7 +3,7 @@ ACCESS_DENIED = "Access denied. Use /whoami to check your Telegram user ID."
 START_TEXT = (
     "KBJU Tracker Bot MVP\n\n"
     "I can save daily calories, protein, fat, carbs, and body weight in SQLite. "
-    "This MVP supports only the strict /add format for now.\n\n"
+    "You can use strict /add or a simple free-text daily log.\n\n"
     "Use /help for command examples."
 )
 
@@ -20,6 +20,9 @@ HELP_TEXT = (
     "/export - export CSV files\n\n"
     "Examples:\n"
     "/add 2700 150 80 330 72.4\n"
+    "2700 ккал б150 ж80 у330 вес 72.4\n"
+    "кбжу 2600/140/70/310 вес 72,1\n"
+    "вес 72.5 сон 7.5 настроение норм\n"
     "/today\n"
     "/week\n"
     "/history\n"
@@ -38,4 +41,18 @@ ADD_FORMAT_TEXT = (
 DATABASE_NOT_READY_TEXT = (
     "Database is not ready. Run this from the project root:\n"
     "python scripts/init_db.py"
+)
+
+PARSE_FAILED_TEXT = (
+    "I could not find daily log fields, so nothing was saved.\n\n"
+    "Examples:\n"
+    "2700 ккал б150 ж80 у330 вес 72.4\n"
+    "кбжу 2600/140/70/310 вес 72,1\n"
+    "вес 72.5 сон 7.5 настроение норм\n"
+    "/add 2700 150 80 330 72.4"
+)
+
+INCOMPLETE_KBJU_TEXT = (
+    "Не смог точно распознать все КБЖУ. "
+    "Используй формат: 1500 ккал б150 ж55 у250"
 )
