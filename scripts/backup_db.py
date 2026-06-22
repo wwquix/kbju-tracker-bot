@@ -9,7 +9,7 @@ from backend.config import DATABASE_PATH
 from backend.database.db import init_db
 
 
-def main():
+def create_database_backup():
     init_db()
 
     backup_dir = DATABASE_PATH.parent / "backups"
@@ -19,6 +19,11 @@ def main():
     backup_path = backup_dir / f"kbju_{timestamp}.db"
     shutil.copy2(DATABASE_PATH, backup_path)
 
+    return backup_path
+
+
+def main():
+    backup_path = create_database_backup()
     print(f"Backup created: {backup_path}")
 
 

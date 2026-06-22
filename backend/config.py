@@ -14,3 +14,17 @@ if not DATABASE_PATH.is_absolute():
 
 APP_TIMEZONE = os.getenv("APP_TIMEZONE", "Europe/Minsk")
 
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+
+
+def _parse_allowed_telegram_user_ids(raw_value):
+    return {
+        item.strip()
+        for item in raw_value.split(",")
+        if item.strip()
+    }
+
+
+ALLOWED_TELEGRAM_USER_IDS = _parse_allowed_telegram_user_ids(
+    os.getenv("ALLOWED_TELEGRAM_USER_IDS", "")
+)

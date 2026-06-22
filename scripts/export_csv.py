@@ -52,7 +52,7 @@ def export_table(connection, table_name, export_dir):
     return csv_path
 
 
-def main():
+def export_database_to_csv():
     init_db()
 
     export_dir = DATABASE_PATH.parent / "exports"
@@ -64,6 +64,11 @@ def main():
             for table_name in TABLES
         ]
 
+    return export_dir, exported_files
+
+
+def main():
+    _, exported_files = export_database_to_csv()
     print("CSV export completed:")
     for path in exported_files:
         print(path)

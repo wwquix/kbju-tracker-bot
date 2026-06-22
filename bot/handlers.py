@@ -1,0 +1,282 @@
+import logging
+import sqlite3
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from telegram import Update
+from telegram.ext import ContextTypes
+
+from backend.config import ALLOWED_TELEGRAM_USER_IDS, APP_TIMEZONE, DATABASE_PATH
+from backend.database.repositories import (
+    create_user,
+    get_daily_log,
+    get_last_daily_logs,
+    get_user_by_telegram_id,
+    upsert_daily_log,
+)
+from backend.services.report_service import calculate_week_summary
+from backend.services.validation_service import validate_daily_log
+from bot.keyboards import main_keyboard
+from bot.messages import (
+    ACCESS_DENIED,
+    ADD_FORMAT_TEXT,
+    DATABASE_NOT_READY_TEXT,
+    HELP_TEXT,
+    START_TEXT,
+)
+from scripts.backup_db import create_database_backup
+from scripts.export_csv import export_database_to_csv
+
+
+logger = logging.getLogger(__name__)
+
+
+def _telegram_user_id(update):
+    return str(update.effective_user.id)
+
+
+def _is_allowed(update):
+    if not ALLOWED_TELEGRAM_USER_IDS:
+        return True
+    return _telegram_user_id(update) in ALLOWED_TELEGRAM_USER_IDS
+
+
+async def _deny_if_needed(update):
+    if _is_allowed(update):
+        return False
+    logger.warning("Access denied for telegram_user_id=%s", _telegram_user_id(update))
+    await update.message.reply_text(ACCESS_DENIED)
+    return True
+
+
+def _today_text():
+    try:
+        timezone = ZoneInfo(APP_TIMEZONE)
+    except ZoneInfoNotFoundError:
+        logger.warning("Invalid APP_TIMEZONE=%s. Falling back to UTC.", APP_TIMEZONE)
+        timezone = ZoneInfo("UTC")
+    return datetime.now(timezone).date().isoformat()
+
+
+def _format_number(value, suffix="", digits=1):
+    if value is None:
+        return "-"
+    if isinstance(value, int) or float(value).is_integer():
+        return f"{int(value)}{suffix}"
+    return f"{value:.{digits}f}{suffix}"
+
+
+def _format_daily_log(log):
+    return (
+        f"{log['date']}: "
+        f"{_format_number(log.get('calories'))} kcal, "
+        f"P {_format_number(log.get('protein'), 'g')}, "
+        f"F {_format_number(log.get('fat'), 'g')}, "
+        f"C {_format_number(log.get('carbs'), 'g')}, "
+        f"W {_format_number(log.get('body_weight'), ' kg')}"
+    )
+
+
+def _parse_add_args(args):
+    if len(args) != 5:
+        raise ValueError("wrong_argument_count")
+
+    normalized = [item.replace(",", ".") for item in args]
+    calories = int(normalized[0])
+    return {
+        "calories": calories,
+        "protein": float(normalized[1]),
+        "fat": float(normalized[2]),
+        "carbs": float(normalized[3]),
+        "body_weight": float(normalized[4]),
+    }
+
+
+def _get_or_create_user(update):
+    telegram_user = update.effective_user
+    telegram_id = str(telegram_user.id)
+    user = get_user_by_telegram_id(telegram_id)
+    if user:
+        return user
+
+    user_id = create_user(
+        telegram_user_id=telegram_id,
+        username=telegram_user.username,
+        first_name=telegram_user.first_name,
+    )
+    return {
+        "id": user_id,
+        "telegram_user_id": telegram_id,
+        "username": telegram_user.username,
+        "first_name": telegram_user.first_name,
+    }
+
+
+def _is_database_error(error):
+    message = str(error).lower()
+    return "no such table" in message or "unable to open database file" in message
+
+
+async def _handle_error(update, error):
+    if isinstance(error, sqlite3.Error) and _is_database_error(error):
+        await update.message.reply_text(DATABASE_NOT_READY_TEXT)
+        return
+
+    logger.exception("Command failed: %s", error)
+    await update.message.reply_text("Something went wrong. Check logs/app.log for details.")
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await _deny_if_needed(update):
+        return
+
+    try:
+        logger.info("Command /start from telegram_user_id=%s", _telegram_user_id(update))
+        _get_or_create_user(update)
+        await update.message.reply_text(START_TEXT, reply_markup=main_keyboard())
+    except Exception as error:
+        await _handle_error(update, error)
+
+
+async def whoami(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    logger.info("Command /whoami from telegram_user_id=%s", _telegram_user_id(update))
+    await update.message.reply_text(f"Your Telegram user ID: {_telegram_user_id(update)}")
+
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await _deny_if_needed(update):
+        return
+    logger.info("Command /help from telegram_user_id=%s", _telegram_user_id(update))
+    await update.message.reply_text(HELP_TEXT, reply_markup=main_keyboard())
+
+
+async def add(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await _deny_if_needed(update):
+        return
+
+    try:
+        data = _parse_add_args(context.args)
+    except (ValueError, TypeError):
+        await update.message.reply_text(ADD_FORMAT_TEXT)
+        return
+
+    try:
+        logger.info("Command /add from telegram_user_id=%s", _telegram_user_id(update))
+        user = _get_or_create_user(update)
+        data["raw_text"] = update.message.text
+        validation = validate_daily_log(data)
+        today = _today_text()
+
+        upsert_daily_log(user["id"], today, data)
+        saved_log = get_daily_log(user["id"], today)
+        logger.info(
+            "Saved daily log for telegram_user_id=%s date=%s calories=%s",
+            _telegram_user_id(update),
+            today,
+            data["calories"],
+        )
+
+        lines = ["Saved today's KBJU:", _format_daily_log(saved_log)]
+        warnings = validation.get("warnings", [])
+        if warnings:
+            lines.append("")
+            lines.append("Warnings:")
+            lines.extend(f"- {warning}" for warning in warnings)
+
+        await update.message.reply_text("\n".join(lines))
+    except Exception as error:
+        await _handle_error(update, error)
+
+
+async def today(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await _deny_if_needed(update):
+        return
+
+    try:
+        logger.info("Command /today from telegram_user_id=%s", _telegram_user_id(update))
+        user = _get_or_create_user(update)
+        log = get_daily_log(user["id"], _today_text())
+        if not log:
+            await update.message.reply_text("No entry for today yet.")
+            return
+        await update.message.reply_text("Today:\n" + _format_daily_log(log))
+    except Exception as error:
+        await _handle_error(update, error)
+
+
+async def history(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await _deny_if_needed(update):
+        return
+
+    try:
+        logger.info("Command /history from telegram_user_id=%s", _telegram_user_id(update))
+        user = _get_or_create_user(update)
+        logs = get_last_daily_logs(user["id"], limit=7)
+        if not logs:
+            await update.message.reply_text("No daily logs yet.")
+            return
+
+        lines = ["Last 7 logs:"]
+        lines.extend(_format_daily_log(log) for log in logs)
+        await update.message.reply_text("\n".join(lines))
+    except Exception as error:
+        await _handle_error(update, error)
+
+
+async def week(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await _deny_if_needed(update):
+        return
+
+    try:
+        logger.info("Command /week from telegram_user_id=%s", _telegram_user_id(update))
+        user = _get_or_create_user(update)
+        logs = get_last_daily_logs(user["id"], limit=7)
+        if not logs:
+            await update.message.reply_text("No logs yet. Add one with /add first.")
+            return
+
+        summary = calculate_week_summary(logs)
+        lines = [
+            "Weekly summary:",
+            f"Average calories: {_format_number(summary['average_calories'])} kcal",
+            f"Average protein: {_format_number(summary['average_protein'], 'g')}",
+            f"Average fat: {_format_number(summary['average_fat'], 'g')}",
+            f"Average carbs: {_format_number(summary['average_carbs'], 'g')}",
+            f"Average body weight: {_format_number(summary['average_body_weight'], ' kg')}",
+            f"Body weight change: {_format_number(summary['body_weight_change'], ' kg')}",
+        ]
+        await update.message.reply_text("\n".join(lines))
+    except Exception as error:
+        await _handle_error(update, error)
+
+
+async def backup(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await _deny_if_needed(update):
+        return
+
+    try:
+        logger.info("Command /backup from telegram_user_id=%s", _telegram_user_id(update))
+        if not DATABASE_PATH.exists():
+            await update.message.reply_text(DATABASE_NOT_READY_TEXT)
+            return
+        backup_path = create_database_backup()
+        await update.message.reply_text(f"Backup created:\n{backup_path}")
+    except Exception as error:
+        await _handle_error(update, error)
+
+
+async def export(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await _deny_if_needed(update):
+        return
+
+    try:
+        logger.info("Command /export from telegram_user_id=%s", _telegram_user_id(update))
+        if not DATABASE_PATH.exists():
+            await update.message.reply_text(DATABASE_NOT_READY_TEXT)
+            return
+        export_dir, exported_files = export_database_to_csv()
+        lines = [f"CSV export completed:\n{export_dir}", "", "Files:"]
+        lines.extend(path.name for path in exported_files)
+        await update.message.reply_text("\n".join(lines))
+    except Exception as error:
+        await _handle_error(update, error)
