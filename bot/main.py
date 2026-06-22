@@ -87,6 +87,8 @@ def build_application():
     application.add_handler(CommandHandler("history", handlers.history))
     application.add_handler(CommandHandler("week", handlers.week))
     application.add_handler(CommandHandler("workouts", handlers.workouts))
+    application.add_handler(CommandHandler("next", handlers.next_command))
+    application.add_handler(CommandHandler("undo", handlers.undo))
     application.add_handler(CommandHandler("backup", handlers.backup))
     application.add_handler(CommandHandler("export", handlers.export))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handlers.daily_text))

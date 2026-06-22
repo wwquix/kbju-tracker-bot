@@ -2,7 +2,7 @@
 
 Personal tracker foundation for daily KBJU, body weight, notes, workout sessions, exercise sets, and future strength progression recommendations.
 
-Current stage: Stage 4 workout parsing and storage. There is no frontend, Docker setup, AI integration, or advanced strength progression commands yet.
+Current stage: Stage 5 deterministic strength progression. There is no frontend, Docker setup, AI integration, or advanced progression automation yet.
 
 ## Setup
 
@@ -30,14 +30,25 @@ python scripts/test_database.py
 
 The script initializes the database, creates one fake user, inserts one daily log, creates one workout session with one exercise and three sets, then reads the data back.
 
+The test uses `data/test_kbju.db`, recreates it on each run, and does not write fake users or workouts into the real `data/kbju.db`.
+
+To remove old fake rows from earlier local runs:
+
+```bash
+python scripts/cleanup_test_data.py
+```
+
+The cleanup script only targets strict known test data such as `fake_user_001`, `fake_user`, and the generated `Push workout` test sessions.
+
 ## Test Parser
 
 ```bash
 python scripts/test_parser.py
 python scripts/test_workout_parser.py
+python scripts/test_progression.py
 ```
 
-The scripts assert supported free-text daily log and workout parsing examples.
+The scripts assert supported free-text daily log parsing, workout parsing, and deterministic progression rules.
 
 ## Backup Database
 
@@ -53,7 +64,7 @@ This creates a timestamped SQLite backup in `data/backups/`.
 python scripts/export_csv.py
 ```
 
-This exports the main database tables to CSV files in `data/exports/`.
+This exports the main database tables to UTF-8 BOM CSV files in `data/exports/` and also creates `kbju_export_YYYYMMDD_HHMMSS.xlsx` for easier Excel use. Telegram IDs are formatted as text in the XLSX and text-safe in CSV.
 
 ## Stage 2 Telegram Bot Setup
 
@@ -107,6 +118,8 @@ If `TELEGRAM_BOT_TOKEN` is missing, the bot exits with a clear startup error. Da
 /week
 /history
 /workouts
+/next
+/undo
 ```
 
 `/whoami` shows your Telegram user ID so you can put it in `ALLOWED_TELEGRAM_USER_IDS`.
@@ -143,10 +156,16 @@ Workout parsing is deterministic and local. Pull-ups and other bodyweight-only p
 
 `/workouts` shows the last 5 workout sessions for the current Telegram user.
 
-`/backup` creates a timestamped SQLite backup in `data/backups/`. `/export` writes CSV files to `data/exports/`.
+`/next` shows deterministic double-progression recommendations for recently trained exercises. It uses the latest sets for each exercise, the exercise settings (`target_sets`, `min_reps`, `max_reps`, `weight_step`), and recommends either adding reps, repeating weight, or increasing load.
+
+`/undo` deletes the latest current-user daily log or workout session. It does not delete exercise definitions, backups, exports, logs, or configuration. This MVP does not ask for confirmation; that can be added later.
+
+`/backup` creates a timestamped SQLite backup in `data/backups/` using SQLite's online backup API, then sends the `.db` file to Telegram when possible. This is safer than copying a live database file directly.
+
+`/export` writes CSV files and an Excel workbook to `data/exports/`, then sends the XLSX report to Telegram. For the local MVP, this exports the full local SQLite database. A future multi-user web version should make export per-user.
 
 Errors are logged to `logs/app.log`. Secrets are not printed or logged by the application.
 
 ## Future Stages
 
-Stage 5 should add basic strength progression suggestions on top of stored workout history. Advanced progression commands and AI parsing are intentionally not implemented yet.
+Next steps should add richer progression history, regression detection across multiple sessions, optional exercise setting controls, and confirmation for destructive commands. AI parsing is still intentionally not implemented.

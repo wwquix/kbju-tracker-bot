@@ -12,14 +12,20 @@ from backend.database.repositories import (
     create_user,
     create_exercise_if_missing,
     create_workout_session,
+    delete_daily_log,
     get_daily_log,
     get_last_daily_logs,
+    get_last_sets_for_exercise,
+    get_latest_user_activity,
+    get_recent_exercises_for_user,
     get_recent_workout_session_rows,
     get_workout_rows_by_date,
     get_user_by_telegram_id,
+    delete_workout_session,
     upsert_daily_log,
 )
 from backend.services.parser_service import parse_daily_text
+from backend.services.progression_service import recommend_next_for_exercise
 from backend.services.report_service import calculate_week_summary
 from backend.services.validation_service import validate_daily_log
 from backend.services.workout_parser_service import parse_workout_text
@@ -139,6 +145,38 @@ def _format_workout_rows(rows, include_dates=False):
             sets_text = ", ".join(_format_set(item) for item in sets)
             lines.append(f"{exercise_name}: {sets_text}")
     return lines
+
+
+def _format_weight_for_next(weight):
+    if weight is None:
+        return "-"
+    if float(weight) == 0:
+        return "bodyweight"
+    return f"{_format_number(float(weight), ' kg')}"
+
+
+def _format_last_sets_for_next(recommendation):
+    weight = recommendation.get("last_weight")
+    reps = [
+        value
+        for value in str(recommendation.get("last_reps_text") or "").split("/")
+        if value
+    ]
+    if not reps:
+        return "-"
+    if weight is None or float(weight) == 0:
+        return ", ".join(f"{rep} reps" for rep in reps)
+    return ", ".join(f"{_format_number(float(weight))}×{rep}" for rep in reps)
+
+
+def _format_recommendation(recommendation):
+    return [
+        recommendation.get("exercise_name") or recommendation.get("normalized_name") or "Exercise",
+        f"Last: {_format_last_sets_for_next(recommendation)}",
+        f"Next: {_format_weight_for_next(recommendation.get('recommended_weight'))}",
+        f"Target: {recommendation.get('target_reps_text') or '-'}",
+        f"Reason: {recommendation.get('reason') or '-'}",
+    ]
 
 
 def _parse_add_args(args):
@@ -459,6 +497,74 @@ async def workouts(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _handle_error(update, error)
 
 
+async def next_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await _deny_if_needed(update):
+        return
+
+    try:
+        logger.info("Command /next from telegram_user_id=%s", _telegram_user_id(update))
+        user = _get_or_create_user(update)
+        exercises = get_recent_exercises_for_user(user["id"], limit=10)
+        if not exercises:
+            await update.message.reply_text(
+                "No workout data yet. Send something like: жим 50x10 50x9 50x8"
+            )
+            return
+
+        lines = ["Next workout recommendations:"]
+        for exercise in exercises:
+            recent_sets = get_last_sets_for_exercise(user["id"], exercise["id"])
+            recommendation = recommend_next_for_exercise(
+                {
+                    "exercise_name": exercise["name"],
+                    "normalized_name": exercise["normalized_name"],
+                    "target_sets": exercise.get("target_sets"),
+                    "min_reps": exercise.get("min_reps"),
+                    "max_reps": exercise.get("max_reps"),
+                    "weight_step": exercise.get("weight_step"),
+                },
+                recent_sets,
+            )
+            lines.append("")
+            lines.extend(_format_recommendation(recommendation))
+
+        await update.message.reply_text("\n".join(lines))
+    except Exception as error:
+        await _handle_error(update, error)
+
+
+async def undo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if await _deny_if_needed(update):
+        return
+
+    try:
+        logger.info("Command /undo from telegram_user_id=%s", _telegram_user_id(update))
+        user = _get_or_create_user(update)
+        latest_activity = get_latest_user_activity(user["id"])
+        if not latest_activity:
+            await update.message.reply_text("Nothing to undo.")
+            return
+
+        if latest_activity["type"] == "workout_session":
+            deleted_count = delete_workout_session(user["id"], latest_activity["id"])
+            if deleted_count:
+                await update.message.reply_text(
+                    f"Deleted latest workout from {latest_activity['date']}."
+                )
+                return
+        if latest_activity["type"] == "daily_log":
+            deleted_count = delete_daily_log(user["id"], latest_activity["id"])
+            if deleted_count:
+                await update.message.reply_text(
+                    f"Deleted latest daily log from {latest_activity['date']}."
+                )
+                return
+
+        await update.message.reply_text("Nothing to undo.")
+    except Exception as error:
+        await _handle_error(update, error)
+
+
 async def backup(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await _deny_if_needed(update):
         return
@@ -469,7 +575,17 @@ async def backup(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(DATABASE_NOT_READY_TEXT)
             return
         backup_path = create_database_backup()
-        await update.message.reply_text(f"Backup created:\n{backup_path}")
+        await update.message.reply_text("Backup created. Sending file...")
+        try:
+            with backup_path.open("rb") as backup_file:
+                await update.message.reply_document(
+                    document=backup_file,
+                    filename=backup_path.name,
+                    caption="SQLite database backup",
+                )
+        except Exception as send_error:
+            logger.exception("Failed to send backup file: %s", send_error)
+            await update.message.reply_text(f"Backup created locally:\n{backup_path}")
     except Exception as error:
         await _handle_error(update, error)
 
@@ -483,9 +599,29 @@ async def export(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not DATABASE_PATH.exists():
             await update.message.reply_text(DATABASE_NOT_READY_TEXT)
             return
-        export_dir, exported_files = export_database_to_csv()
-        lines = [f"CSV export completed:\n{export_dir}", "", "Files:"]
-        lines.extend(path.name for path in exported_files)
-        await update.message.reply_text("\n".join(lines))
+        export_dir, exported_files, xlsx_path = export_database_to_csv()
+        safe_files = [
+            path
+            for path in exported_files
+            if path.exists() and path.parent == export_dir and path.suffix.lower() == ".csv"
+        ]
+        if not xlsx_path.exists():
+            await update.message.reply_text("Excel export failed: no XLSX file was generated.")
+            return
+        if not safe_files:
+            await update.message.reply_text("CSV export failed: no files were generated.")
+            return
+
+        await update.message.reply_text("Export completed. Sending Excel report...")
+        try:
+            with xlsx_path.open("rb") as xlsx_file:
+                await update.message.reply_document(
+                    document=xlsx_file,
+                    filename=xlsx_path.name,
+                    caption="Excel export. Raw CSV files are saved locally.",
+                )
+        except Exception as send_error:
+            logger.exception("Failed to send XLSX export: %s", send_error)
+            await update.message.reply_text(f"Export created locally:\n{export_dir}")
     except Exception as error:
         await _handle_error(update, error)

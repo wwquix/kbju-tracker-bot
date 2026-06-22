@@ -289,3 +289,190 @@ def get_recent_workout_session_rows(user_id, limit=5):
             (user_id, limit),
         ).fetchall()
         return [dict(row) for row in rows]
+
+
+def get_recent_exercises_for_user(user_id, limit=10):
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT
+                e.id,
+                e.name,
+                e.normalized_name,
+                e.target_sets,
+                e.min_reps,
+                e.max_reps,
+                e.weight_step,
+                MAX(ws.date || ':' || printf('%010d', ws.id)) AS last_seen
+            FROM exercises e
+            JOIN exercise_sets es ON es.exercise_id = e.id
+            JOIN workout_sessions ws ON ws.id = es.session_id
+            WHERE ws.user_id = ?
+            GROUP BY e.id
+            ORDER BY last_seen DESC
+            LIMIT ?
+            """,
+            (user_id, limit),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def get_last_sets_for_exercise(user_id, exercise_id):
+    with get_connection() as connection:
+        session_row = connection.execute(
+            """
+            SELECT ws.id
+            FROM workout_sessions ws
+            JOIN exercise_sets es ON es.session_id = ws.id
+            WHERE ws.user_id = ? AND es.exercise_id = ?
+            ORDER BY ws.date DESC, ws.id DESC
+            LIMIT 1
+            """,
+            (user_id, exercise_id),
+        ).fetchone()
+        if not session_row:
+            return []
+
+        rows = connection.execute(
+            """
+            SELECT
+                es.set_number,
+                es.weight,
+                es.reps,
+                es.rir,
+                es.rpe,
+                es.technique,
+                es.pain
+            FROM exercise_sets es
+            WHERE es.session_id = ? AND es.exercise_id = ?
+            ORDER BY es.set_number ASC, es.id ASC
+            """,
+            (session_row["id"], exercise_id),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def get_recent_sets_for_exercise(user_id, exercise_id, limit_sessions=3):
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT
+                ws.id AS session_id,
+                ws.date,
+                es.set_number,
+                es.weight,
+                es.reps,
+                es.rir,
+                es.rpe,
+                es.technique,
+                es.pain
+            FROM (
+                SELECT DISTINCT ws.id, ws.date
+                FROM workout_sessions ws
+                JOIN exercise_sets es ON es.session_id = ws.id
+                WHERE ws.user_id = ? AND es.exercise_id = ?
+                ORDER BY ws.date DESC, ws.id DESC
+                LIMIT ?
+            ) ws
+            JOIN exercise_sets es ON es.session_id = ws.id
+            WHERE es.exercise_id = ?
+            ORDER BY ws.date DESC, ws.id DESC, es.set_number ASC, es.id ASC
+            """,
+            (user_id, exercise_id, limit_sessions, exercise_id),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def get_latest_user_activity(user_id):
+    with get_connection() as connection:
+        daily_row = connection.execute(
+            """
+            SELECT id, date, created_at, updated_at
+            FROM daily_logs
+            WHERE user_id = ?
+            ORDER BY datetime(COALESCE(updated_at, created_at)) DESC, id DESC
+            LIMIT 1
+            """,
+            (user_id,),
+        ).fetchone()
+        workout_row = connection.execute(
+            """
+            SELECT id, date, created_at
+            FROM workout_sessions
+            WHERE user_id = ?
+            ORDER BY datetime(created_at) DESC, id DESC
+            LIMIT 1
+            """,
+            (user_id,),
+        ).fetchone()
+
+    candidates = []
+    if daily_row:
+        daily = dict(daily_row)
+        candidates.append(
+            {
+                "type": "daily_log",
+                "id": daily["id"],
+                "date": daily["date"],
+                "timestamp": daily.get("updated_at") or daily.get("created_at"),
+            }
+        )
+    if workout_row:
+        workout = dict(workout_row)
+        candidates.append(
+            {
+                "type": "workout_session",
+                "id": workout["id"],
+                "date": workout["date"],
+                "timestamp": workout.get("created_at"),
+            }
+        )
+    if not candidates:
+        return None
+
+    return sorted(candidates, key=lambda item: (item["timestamp"] or "", item["id"]), reverse=True)[0]
+
+
+def delete_daily_log(user_id, daily_log_id):
+    with get_connection() as connection:
+        cursor = connection.execute(
+            """
+            DELETE FROM daily_logs
+            WHERE user_id = ? AND id = ?
+            """,
+            (user_id, daily_log_id),
+        )
+        return cursor.rowcount
+
+
+def delete_exercise_sets_for_session(session_id):
+    with get_connection() as connection:
+        cursor = connection.execute(
+            """
+            DELETE FROM exercise_sets
+            WHERE session_id = ?
+            """,
+            (session_id,),
+        )
+        return cursor.rowcount
+
+
+def delete_workout_session(user_id, session_id):
+    with get_connection() as connection:
+        connection.execute(
+            """
+            DELETE FROM exercise_sets
+            WHERE session_id IN (
+                SELECT id FROM workout_sessions WHERE user_id = ? AND id = ?
+            )
+            """,
+            (user_id, session_id),
+        )
+        cursor = connection.execute(
+            """
+            DELETE FROM workout_sessions
+            WHERE user_id = ? AND id = ?
+            """,
+            (user_id, session_id),
+        )
+        return cursor.rowcount

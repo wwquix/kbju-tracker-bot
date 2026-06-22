@@ -1,4 +1,4 @@
-import shutil
+import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -17,7 +17,10 @@ def create_database_backup():
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_path = backup_dir / f"kbju_{timestamp}.db"
-    shutil.copy2(DATABASE_PATH, backup_path)
+
+    with sqlite3.connect(DATABASE_PATH) as source_connection:
+        with sqlite3.connect(backup_path) as backup_connection:
+            source_connection.backup(backup_connection)
 
     return backup_path
 

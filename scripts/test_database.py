@@ -1,7 +1,16 @@
+import os
 import sys
 from pathlib import Path
 
-sys.path.append(str(Path(__file__).resolve().parent.parent))
+BASE_DIR = Path(__file__).resolve().parent.parent
+TEST_DATABASE_PATH = BASE_DIR / "data" / "test_kbju.db"
+
+if TEST_DATABASE_PATH.exists():
+    TEST_DATABASE_PATH.unlink()
+
+os.environ["DATABASE_PATH"] = str(TEST_DATABASE_PATH)
+
+sys.path.append(str(BASE_DIR))
 
 from backend.database.db import init_db
 from backend.database.repositories import (
