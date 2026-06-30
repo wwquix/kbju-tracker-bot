@@ -1,6 +1,6 @@
 # KBJU Tracker Bot
 
-Personal tracker foundation for daily KBJU, body weight, notes, workout sessions, exercise sets, and future strength progression recommendations.
+Personal tracker foundation for daily nutriotions, body weight, notes, workout sessions, exercise sets, and future strength progression recommendations.
 
 Current stage: Stage 5 deterministic strength progression. There is no frontend, Docker setup, AI integration, or advanced progression automation yet.
 
