@@ -3,6 +3,7 @@
 Personal tracker foundation for daily nutriotions, body weight, notes, workout sessions, exercise sets, and future strength progression recommendations.
 
 Current stage: Stage 5 deterministic strength progression. There is no frontend, Docker setup, AI integration, or advanced progression automation yet.
+<img width="1150" height="537" alt="image" src="https://github.com/user-attachments/assets/e372bddb-134d-41e4-9aa7-2bafc00e0c4d" />
 
 ## Setup
 
@@ -11,6 +12,7 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 ```
+<img width="380" height="564" alt="image" src="https://github.com/user-attachments/assets/1a7beb70-6e14-460e-8b75-13935ae596dc" />
 
 Copy `example.env` to `.env` only for local configuration. Do not commit `.env`.
 
@@ -39,6 +41,7 @@ python scripts/cleanup_test_data.py
 ```
 
 The cleanup script only targets strict known test data such as `fake_user_001`, `fake_user`, and the generated `Push workout` test sessions.
+<img width="389" height="541" alt="image" src="https://github.com/user-attachments/assets/a7e60374-07cf-4d21-a05c-f8807353ac10" />
 
 ## Test Parser
 
