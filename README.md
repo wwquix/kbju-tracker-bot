@@ -2,7 +2,13 @@
 
 Telegram bot for tracking nutrition, body weight, and workouts, with rule-based strength progression suggestions.
 <img width="1150" height="537" alt="image" src="https://github.com/user-attachments/assets/e372bddb-134d-41e4-9aa7-2bafc00e0c4d" />
+A personal Telegram bot for daily nutrition and training logs. It tracks calories/protein/fat/carbs, body weight, and workout sets, then suggests the next training load using a deterministic double-progression rule — no AI, just a fixed formula based on target reps, sets, and weight step, so every recommendation is explainable.
 
+Key points:
+
+Free-text logging in Russian ("2700 ккал б150 ж80 у330 вес 72.4") is parsed locally and deterministically — no API calls, no AI dependency.
+SQLite storage with scripted backups and CSV/XLSX export.
+Current stage: core tracking + deterministic progression logic is done. No frontend, Docker, or AI integration yet — intentionally, to keep the logic auditable first.
 ## Setup
 
 ```bash
