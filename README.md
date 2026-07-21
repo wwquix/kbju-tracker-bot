@@ -1,8 +1,6 @@
 # KBJU Tracker Bot
 
-Personal tracker foundation for daily nutriotions, body weight, notes, workout sessions, exercise sets, and future strength progression recommendations.
-
-Current stage: Stage 5 deterministic strength progression. There is no frontend, Docker setup, AI integration, or advanced progression automation yet.
+Telegram bot for tracking nutrition, body weight, and workouts, with rule-based strength progression suggestions.
 <img width="1150" height="537" alt="image" src="https://github.com/user-attachments/assets/e372bddb-134d-41e4-9aa7-2bafc00e0c4d" />
 
 ## Setup
